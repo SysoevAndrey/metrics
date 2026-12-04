@@ -94,7 +94,7 @@ func TestAgent_sendMetrics(t *testing.T) {
 			host, found := strings.CutPrefix(ts.URL, "http://")
 			require.True(t, found)
 
-			agent := NewAgent(0, 0, host)
+			agent := NewAgent(0, 0, "", host)
 			agent.setupClient(testClientConfig)
 
 			agent.mode = tt.mode
@@ -139,7 +139,7 @@ func TestAgent_sendRequest(t *testing.T) {
 			host, found := strings.CutPrefix(ts.URL, "http://")
 			require.True(t, found)
 
-			agent := NewAgent(0, 0, host)
+			agent := NewAgent(0, 0, "", host)
 			agent.setupClient(testClientConfig)
 			err := agent.sendRequest("/", []byte{})
 
@@ -172,7 +172,7 @@ func TestAgent_sendRequest(t *testing.T) {
 		host, found := strings.CutPrefix(ts.URL, "http://")
 		require.True(t, found)
 
-		agent := NewAgent(0, 0, host)
+		agent := NewAgent(0, 0, "", host)
 		agent.setupClient(testClientConfig)
 
 		err := agent.sendRequest("/", []byte{})
