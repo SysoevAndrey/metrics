@@ -6,6 +6,9 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+
+	"github.com/SysoevAndrey/metrics/internal/logger"
+	"go.uber.org/zap"
 )
 
 var allowedContentTypes map[string]struct{} = map[string]struct{}{
@@ -118,6 +121,7 @@ func WithCompression(h http.Handler) http.Handler {
 		if sendsGzip {
 			cr, err := newCompressReader(r.Body)
 			if err != nil {
+				logger.Log.Error("failed to create reader", zap.Error(err))
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}

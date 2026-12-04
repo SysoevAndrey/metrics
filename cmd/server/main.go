@@ -63,6 +63,8 @@ func newRouter(ctx context.Context, store store, hook func(context.Context) erro
 	pingHandler := handlers.NewPingHandler(store.pinger)
 
 	r.Use(middleware.WithLogging)
+	r.Use(middleware.WithCheckingHash(config.Key))
+	r.Use(middleware.WithHashingResponse(config.Key))
 	r.Use(middleware.WithCompression)
 
 	r.Get("/", indexHandler.GetAll)

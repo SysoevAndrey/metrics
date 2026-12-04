@@ -13,6 +13,7 @@ import (
 	"time"
 
 	models "github.com/SysoevAndrey/metrics/internal/model"
+	"github.com/SysoevAndrey/metrics/internal/service/crypto"
 	"github.com/go-resty/resty/v2"
 )
 
@@ -26,6 +27,7 @@ const (
 type Agent struct {
 	pollInterval   time.Duration
 	reportInterval time.Duration
+	key            string
 	host           string
 	client         *resty.Client
 	mode           requestMode
@@ -46,10 +48,11 @@ func (ae *APIError) Error() string {
 	return fmt.Sprintf("status: %d", ae.StatusCode)
 }
 
-func NewAgent(pollInterval, reportInterval time.Duration, host string) *Agent {
+func NewAgent(pollInterval, reportInterval time.Duration, key string, host string) *Agent {
 	return &Agent{
 		pollInterval:   pollInterval,
 		reportInterval: reportInterval,
+		key:            key,
 		host:           host,
 		client:         resty.New(),
 		mode:           batch,
@@ -161,12 +164,22 @@ func (a *Agent) sendMetricsSequential(metrics []models.Metrics) {
 }
 
 func (a *Agent) sendRequest(path string, body []byte) error {
-	resp, err := a.client.R().
+	req := a.client.R().
 		SetHeader("Content-Type", "application/json").
 		SetHeader("Content-Encoding", "gzip").
 		SetHeader("Idempotency-Key", rand.Text()).
-		SetBody(body).
-		Post(path)
+		SetBody(body)
+
+	if len(a.key) > 0 {
+		hash, err := crypto.Hash(body, a.key)
+		if err != nil {
+			return fmt.Errorf("failed to create hash: %w", err)
+		}
+
+		req.SetHeader("HashSHA256", hash)
+	}
+
+	resp, err := req.Post(path)
 
 	if err != nil {
 		return fmt.Errorf("failed to send request: %w", err)

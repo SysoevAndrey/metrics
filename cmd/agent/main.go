@@ -15,6 +15,7 @@ func main() {
 	a := agent.NewAgent(
 		time.Duration(config.PollInterval)*time.Second,
 		time.Duration(config.ReportInterval)*time.Second,
+		config.Key,
 		config.Host,
 	)
 
