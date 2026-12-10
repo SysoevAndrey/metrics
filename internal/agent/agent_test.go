@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,7 +146,7 @@ func TestAgent_worker(t *testing.T) {
 		wantCalls  int
 	}{
 		{name: "sends request", statusCode: 200, wantMode: batch, wantCalls: 1},
-		{name: "switches mode on 404 error", statusCode: 404, wantMode: sequential, wantCalls: 1},
+		{name: "switches mode on 404 error", statusCode: 404, wantMode: sequential, wantCalls: 3},
 		{name: "doesn't switch mode on 500 error", statusCode: 500, wantMode: batch, wantCalls: 4},
 	}
 	for _, tt := range tests {
@@ -163,8 +165,11 @@ func TestAgent_worker(t *testing.T) {
 			agent.setupClient(testClientConfig)
 
 			ch := make(chan job, 10)
-			metric := models.Metrics{ID: "Alloc", MType: "gauge", Value: new(17.03)}
-			agent.enqueueSequential(ch, []models.Metrics{metric})
+			metrics := []models.Metrics{
+				{ID: "Alloc", MType: "gauge", Value: new(17.03)},
+				{ID: "TotalMemory", MType: "gauge", Value: new(14567382.37)},
+			}
+			agent.enqueueBatch(ch, metrics)
 			close(ch)
 
 			agent.worker(ch)
@@ -173,4 +178,51 @@ func TestAgent_worker(t *testing.T) {
 			assert.Equal(t, tt.wantCalls, calls)
 		})
 	}
+}
+
+func TestAgent_startWorkers(t *testing.T) {
+	var maxRequests atomic.Int32
+	var currentRequests atomic.Int32
+	var totalRequests atomic.Int32
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		totalRequests.Add(1)
+		c := currentRequests.Add(1)
+		m := maxRequests.Load()
+
+		if m < c {
+			maxRequests.CompareAndSwap(m, c)
+		}
+
+		time.Sleep(20 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+
+		currentRequests.Add(-1)
+	}))
+	defer ts.Close()
+
+	host, found := strings.CutPrefix(ts.URL, "http://")
+	require.True(t, found)
+
+	agent := NewAgent(0, 0, "", host, 3)
+	agent.setupClient(testClientConfig)
+
+	ch := make(chan job, 1024)
+
+	var wg sync.WaitGroup
+
+	agent.startWorkers(&wg, ch)
+
+	for range agent.rateLimit * 10 {
+		ch <- job{
+			path: "/update",
+			body: []byte("payload"),
+		}
+	}
+	close(ch)
+
+	wg.Wait()
+
+	assert.Equal(t, maxRequests.Load(), int32(agent.rateLimit))
+	assert.Equal(t, int32(agent.rateLimit*10), totalRequests.Load())
 }

@@ -25,8 +25,9 @@ const (
 )
 
 type job struct {
-	body []byte
-	path string
+	body    []byte
+	path    string
+	metrics []models.Metrics
 }
 
 type Agent struct {
@@ -80,9 +81,7 @@ func (a *Agent) Run() error {
 
 	jobs := make(chan job, 1024)
 
-	for range a.rateLimit {
-		go a.worker(jobs)
-	}
+	a.startWorkers(&wg, jobs)
 
 	wg.Go(func() {
 		ticker := time.NewTicker(a.pollInterval)
@@ -166,8 +165,9 @@ func (a *Agent) enqueueBatch(ch chan<- job, metrics []models.Metrics) {
 	}
 
 	ch <- job{
-		path: "/updates",
-		body: body,
+		path:    "/updates",
+		body:    body,
+		metrics: metrics,
 	}
 }
 
@@ -212,16 +212,36 @@ func (a *Agent) sendRequest(path string, body []byte) error {
 	return nil
 }
 
+func (a *Agent) startWorkers(wg *sync.WaitGroup, jobs <-chan job) {
+	for range a.rateLimit {
+		wg.Go(func() {
+			a.worker(jobs)
+		})
+	}
+}
+
 func (a *Agent) worker(jobs <-chan job) {
 	for j := range jobs {
 		err := a.sendRequest(j.path, j.body)
 
 		var apiErr *APIError
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && j.path == "/updates" {
 			log.Println("got 404 error. switching to sequential mode")
 			a.mu.Lock()
 			a.mode = sequential
 			a.mu.Unlock()
+
+			for _, m := range j.metrics {
+				body, err := compressBody(m)
+				if err != nil {
+					log.Printf("failed to compress metrics: %v", err)
+					continue
+				}
+				err = a.sendRequest("/update", body)
+				if err != nil {
+					log.Println(err)
+				}
+			}
 		}
 		if err != nil {
 			log.Println(err)
