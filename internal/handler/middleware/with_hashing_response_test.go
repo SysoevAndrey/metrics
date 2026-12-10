@@ -58,7 +58,7 @@ func TestWithHashingResponse(t *testing.T) {
 		},
 		{
 			name:       "skips hashing on missing body",
-			chunks:     [][]byte{},
+			chunks:     nil,
 			key:        "secretkey",
 			statusCode: 404,
 			wantCode:   404,
@@ -89,7 +89,7 @@ func TestWithHashingResponse(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, body, resBody)
 
-			if len(tt.key) > 0 && len(resBody) > 0 {
+			if len(tt.key) > 0 {
 				expectedHash, err := crypto.Hash(body, tt.key)
 				require.NoError(t, err)
 

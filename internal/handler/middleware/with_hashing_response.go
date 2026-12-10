@@ -41,15 +41,13 @@ func WithHashingResponse(key string) func(http.Handler) http.Handler {
 
 			h.ServeHTTP(&hw, r)
 
-			if len(hw.body) > 0 {
-				hash, err := crypto.Hash(hw.body, hw.key)
-				if err != nil {
-					w.WriteHeader(http.StatusInternalServerError)
-					return
-				}
-
-				w.Header().Set("HashSHA256", hash)
+			hash, err := crypto.Hash(hw.body, hw.key)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
 			}
+
+			w.Header().Set("HashSHA256", hash)
 
 			w.WriteHeader(hw.statusCode)
 			w.Write(hw.body)
