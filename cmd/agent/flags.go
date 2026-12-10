@@ -2,7 +2,9 @@ package main
 
 import (
 	"flag"
+	"fmt"
 
+	models "github.com/SysoevAndrey/metrics/internal/model"
 	"github.com/caarlos0/env/v6"
 )
 
@@ -25,6 +27,16 @@ func parseFlags() error {
 	err := env.Parse(&config)
 	if err != nil {
 		return err
+	}
+
+	if config.PollInterval <= 0 {
+		return fmt.Errorf("poll interval must be positive: %w", models.ErrInvalidValue)
+	}
+	if config.ReportInterval <= 0 {
+		return fmt.Errorf("report interval must be positive: %w", models.ErrInvalidValue)
+	}
+	if config.RateLimit <= 0 {
+		return fmt.Errorf("rate limit must be positive: %w", models.ErrInvalidValue)
 	}
 
 	return nil
