@@ -11,6 +11,7 @@ var config struct {
 	PollInterval   int    `env:"POLL_INTERVAL"`
 	ReportInterval int    `env:"REPORT_INTERVAL"`
 	Key            string `env:"KEY"`
+	RateLimit      int    `env:"RATE_LIMIT"`
 }
 
 func parseFlags() error {
@@ -18,6 +19,7 @@ func parseFlags() error {
 	flag.IntVar(&config.PollInterval, "p", 2, "poll interval in seconds")
 	flag.IntVar(&config.ReportInterval, "r", 10, "report interval in seconds")
 	flag.StringVar(&config.Key, "k", "", "secret key")
+	flag.IntVar(&config.RateLimit, "l", 5, "simultaneous requests rate limit")
 	flag.Parse()
 
 	err := env.Parse(&config)

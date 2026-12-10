@@ -24,13 +24,20 @@ const (
 	sequential
 )
 
+type job struct {
+	body []byte
+	path string
+}
+
 type Agent struct {
 	pollInterval   time.Duration
 	reportInterval time.Duration
 	key            string
 	host           string
-	client         *resty.Client
 	mode           requestMode
+	rateLimit      int
+	mu             sync.Mutex
+	client         *resty.Client
 }
 
 type clientConfig struct {
@@ -48,14 +55,15 @@ func (ae *APIError) Error() string {
 	return fmt.Sprintf("status: %d", ae.StatusCode)
 }
 
-func NewAgent(pollInterval, reportInterval time.Duration, key string, host string) *Agent {
+func NewAgent(pollInterval, reportInterval time.Duration, key, host string, rateLimit int) *Agent {
 	return &Agent{
 		pollInterval:   pollInterval,
 		reportInterval: reportInterval,
 		key:            key,
 		host:           host,
-		client:         resty.New(),
 		mode:           batch,
+		rateLimit:      rateLimit,
+		client:         resty.New(),
 	}
 }
 
@@ -70,18 +78,34 @@ func (a *Agent) Run() error {
 		retryStep:    time.Second,
 	})
 
+	jobs := make(chan job, 1024)
+
+	for range a.rateLimit {
+		go a.worker(jobs)
+	}
+
 	wg.Go(func() {
-		for {
-			collector.Collect()
-			time.Sleep(a.pollInterval)
+		ticker := time.NewTicker(a.pollInterval)
+		for range ticker.C {
+			collector.CollectRuntime()
 		}
 	})
 
 	wg.Go(func() {
-		for {
+		ticker := time.NewTicker(a.pollInterval)
+		for range ticker.C {
+			err := collector.CollectSystem()
+			if err != nil {
+				log.Println(err)
+			}
+		}
+	})
+
+	wg.Go(func() {
+		ticker := time.NewTicker(a.reportInterval)
+		for range ticker.C {
 			counters, gauges := collector.GetSnapshot()
-			a.sendMetrics(counters, gauges)
-			time.Sleep(a.reportInterval)
+			a.enqueueMetrics(jobs, counters, gauges)
 		}
 	})
 
@@ -104,7 +128,7 @@ func (a *Agent) setupClient(config clientConfig) {
 		})
 }
 
-func (a *Agent) sendMetrics(counters map[string]int64, gauges map[string]float64) {
+func (a *Agent) enqueueMetrics(ch chan<- job, counters map[string]int64, gauges map[string]float64) {
 	metrics := make([]models.Metrics, 0, len(counters)+len(gauges))
 
 	for name, value := range counters {
@@ -115,17 +139,21 @@ func (a *Agent) sendMetrics(counters map[string]int64, gauges map[string]float64
 		metrics = append(metrics, models.Metrics{ID: name, MType: models.Gauge, Value: &value})
 	}
 
-	switch a.mode {
+	a.mu.Lock()
+	mode := a.mode
+	a.mu.Unlock()
+
+	switch mode {
 	case batch:
-		a.sendMetricsBatch(metrics)
+		a.enqueueBatch(ch, metrics)
 	case sequential:
-		a.sendMetricsSequential(metrics)
+		a.enqueueSequential(ch, metrics)
 	default:
-		log.Printf("unknown mode: %d", a.mode)
+		log.Printf("unknown mode: %d", mode)
 	}
 }
 
-func (a *Agent) sendMetricsBatch(metrics []models.Metrics) {
+func (a *Agent) enqueueBatch(ch chan<- job, metrics []models.Metrics) {
 	if len(metrics) == 0 {
 		log.Println("skipping request: metrics empty")
 		return
@@ -137,28 +165,22 @@ func (a *Agent) sendMetricsBatch(metrics []models.Metrics) {
 		return
 	}
 
-	err = a.sendRequest("/updates", body)
-
-	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-		log.Println("got 404 error. switching to sequential mode")
-		a.mode = sequential
-		a.sendMetricsSequential(metrics)
-	}
-	if err != nil {
-		log.Println(err)
+	ch <- job{
+		path: "/updates",
+		body: body,
 	}
 }
 
-func (a *Agent) sendMetricsSequential(metrics []models.Metrics) {
+func (a *Agent) enqueueSequential(ch chan<- job, metrics []models.Metrics) {
 	for _, metric := range metrics {
 		body, err := compressBody(metric)
 		if err != nil {
 			log.Printf("failed to compress metrics: %v", err)
 			continue
 		}
-		if err = a.sendRequest("/update", body); err != nil {
-			log.Println(err)
+		ch <- job{
+			path: "/update",
+			body: body,
 		}
 	}
 }
@@ -188,6 +210,23 @@ func (a *Agent) sendRequest(path string, body []byte) error {
 		return fmt.Errorf("request error: %w", &APIError{StatusCode: resp.StatusCode()})
 	}
 	return nil
+}
+
+func (a *Agent) worker(jobs <-chan job) {
+	for j := range jobs {
+		err := a.sendRequest(j.path, j.body)
+
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			log.Println("got 404 error. switching to sequential mode")
+			a.mu.Lock()
+			a.mode = sequential
+			a.mu.Unlock()
+		}
+		if err != nil {
+			log.Println(err)
+		}
+	}
 }
 
 func compressBody(body any) ([]byte, error) {

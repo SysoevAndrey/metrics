@@ -17,6 +17,7 @@ func main() {
 		time.Duration(config.ReportInterval)*time.Second,
 		config.Key,
 		config.Host,
+		config.RateLimit,
 	)
 
 	err := a.Run()
