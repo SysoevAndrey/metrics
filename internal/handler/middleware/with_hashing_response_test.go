@@ -57,7 +57,7 @@ func TestWithHashingResponse(t *testing.T) {
 			wantCode: 200,
 		},
 		{
-			name:       "skips hashing on missing body",
+			name:       "adds hash on empty body",
 			chunks:     nil,
 			key:        "secretkey",
 			statusCode: 404,
