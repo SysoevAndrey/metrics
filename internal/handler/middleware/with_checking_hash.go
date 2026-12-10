@@ -21,7 +21,7 @@ func WithCheckingHash(key string) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			requestHash := r.Header.Get("HashSHA256")
 			if len(requestHash) == 0 {
-				h.ServeHTTP(w, r)
+				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
 

@@ -36,7 +36,13 @@ func TestWithCheckingHash(t *testing.T) {
 			wantCalls:  0,
 		},
 		{
-			name:       "skips check on missing key",
+			name:       "returns 400 on missing client key",
+			serverKey:  "secretkey",
+			wantStatus: 400,
+			wantCalls:  0,
+		},
+		{
+			name:       "skips check on missing server key",
 			clientKey:  "secretkey",
 			wantStatus: 200,
 			wantCalls:  1,
