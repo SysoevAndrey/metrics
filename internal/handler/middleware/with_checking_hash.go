@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"crypto/hmac"
+	"errors"
 	"io"
 	"net/http"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/SysoevAndrey/metrics/internal/service/crypto"
 	"go.uber.org/zap"
 )
+
+const maxBodySize = 1 << 20
 
 func WithCheckingHash(key string) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
@@ -25,13 +28,19 @@ func WithCheckingHash(key string) func(http.Handler) http.Handler {
 				return
 			}
 
+			r.Body = http.MaxBytesReader(w, r.Body, maxBodySize)
+
 			body, err := io.ReadAll(r.Body)
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+				logger.Log.Info("request body has reached limit", zap.Error(err))
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				return
+			}
 			if err != nil {
 				logger.Log.Error("failed to read request body", zap.Error(err))
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			r.Body.Close()
 
 			calculatedHash, err := crypto.Hash(body, key)
 			if err != nil {

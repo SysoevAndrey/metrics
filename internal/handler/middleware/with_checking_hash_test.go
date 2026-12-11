@@ -16,6 +16,7 @@ import (
 func TestWithCheckingHash(t *testing.T) {
 	tests := []struct {
 		name       string
+		bodySize   int
 		serverKey  string
 		clientKey  string
 		wantStatus int
@@ -23,6 +24,7 @@ func TestWithCheckingHash(t *testing.T) {
 	}{
 		{
 			name:       "checks key",
+			bodySize:   128,
 			serverKey:  "secretkey",
 			clientKey:  "secretkey",
 			wantStatus: 200,
@@ -30,6 +32,7 @@ func TestWithCheckingHash(t *testing.T) {
 		},
 		{
 			name:       "returns 400 on key mismatch",
+			bodySize:   128,
 			serverKey:  "secretkey",
 			clientKey:  "fakekey",
 			wantStatus: 400,
@@ -37,12 +40,22 @@ func TestWithCheckingHash(t *testing.T) {
 		},
 		{
 			name:       "returns 400 on missing client key",
+			bodySize:   128,
 			serverKey:  "secretkey",
 			wantStatus: 400,
 			wantCalls:  0,
 		},
 		{
+			name:       "returns 413 on large body",
+			bodySize:   maxBodySize + 1,
+			serverKey:  "secretkey",
+			clientKey:  "secretkey",
+			wantStatus: 413,
+			wantCalls:  0,
+		},
+		{
 			name:       "skips check on missing server key",
+			bodySize:   128,
 			clientKey:  "secretkey",
 			wantStatus: 200,
 			wantCalls:  1,
@@ -50,7 +63,7 @@ func TestWithCheckingHash(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			body := []byte("payload")
+			body := make([]byte, tt.bodySize)
 
 			calls := 0
 			handler := func(w http.ResponseWriter, r *http.Request) {
