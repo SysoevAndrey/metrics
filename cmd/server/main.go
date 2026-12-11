@@ -63,33 +63,42 @@ func newRouter(ctx context.Context, store store, hook func(context.Context) erro
 	pingHandler := handlers.NewPingHandler(store.pinger)
 
 	r.Use(middleware.WithLogging)
-	r.Use(middleware.WithCompression)
+	r.Use(middleware.WithHashingResponse(config.Key))
 
-	r.Get("/", indexHandler.GetAll)
+	r.Group(func(r chi.Router) {
+		r.Use(middleware.WithCompression)
 
-	r.Route("/update", func(r chi.Router) {
-		if hook != nil {
-			r.Use(middleware.WithPostHook(hook))
-		}
-
-		r.Post("/{type}/{name}/{value}", updateHandler.ByPath)
-		r.Post("/", updateHandler.ByBody)
+		r.Get("/", indexHandler.GetAll)
+		r.Get("/ping", pingHandler.Ping)
+		r.Get("/value/{type}/{name}", valueHandler.ByPath)
 	})
 
-	r.Route("/updates", func(r chi.Router) {
-		r.Use(middleware.WithIdempotency(ctx))
-		if hook != nil {
-			r.Use(middleware.WithPostHook(hook))
-		}
+	r.Group(func(r chi.Router) {
+		r.Use(middleware.WithCheckingHash(config.Key))
+		r.Use(middleware.WithCompression)
 
-		r.Post("/", updateHandler.Batch)
-	})
+		r.Route("/value", func(r chi.Router) {
+			r.Post("/", valueHandler.ByBody)
+		})
 
-	r.Route("/value", func(r chi.Router) {
-		r.Get("/{type}/{name}", valueHandler.ByPath)
-		r.Post("/", valueHandler.ByBody)
+		r.Route("/update", func(r chi.Router) {
+			if hook != nil {
+				r.Use(middleware.WithPostHook(hook))
+			}
+
+			r.Post("/{type}/{name}/{value}", updateHandler.ByPath)
+			r.Post("/", updateHandler.ByBody)
+		})
+
+		r.Route("/updates", func(r chi.Router) {
+			r.Use(middleware.WithIdempotency(ctx))
+			if hook != nil {
+				r.Use(middleware.WithPostHook(hook))
+			}
+
+			r.Post("/", updateHandler.Batch)
+		})
 	})
-	r.Get("/ping", pingHandler.Ping)
 
 	return r, nil
 }

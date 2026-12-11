@@ -4,9 +4,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	models "github.com/SysoevAndrey/metrics/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -18,90 +21,40 @@ var testClientConfig = clientConfig{
 	retryStep:    10 * time.Millisecond,
 }
 
-func TestAgent_sendMetrics(t *testing.T) {
+func TestAgent_enqueueMetrics(t *testing.T) {
 	tests := []struct {
-		name        string
-		gauges      map[string]float64
-		counters    map[string]int64
-		mode        requestMode
-		pathToThrow string
-		thrownErr   int
-		wantMode    requestMode
-		wantCalls   int
+		name              string
+		gauges            map[string]float64
+		counters          map[string]int64
+		mode              requestMode
+		wantChannelLength int
 	}{
 		{
-			name:      "sends all metrics sequentially",
-			gauges:    map[string]float64{"Alloc": 17.03},
-			counters:  map[string]int64{"PollCount": 42},
-			mode:      sequential,
-			wantMode:  sequential,
-			wantCalls: 2,
+			name:              "sends all metrics sequentially",
+			gauges:            map[string]float64{"Alloc": 17.03},
+			counters:          map[string]int64{"PollCount": 42},
+			mode:              sequential,
+			wantChannelLength: 2,
 		},
 		{
-			name:        "error doesn't block sending sequentially",
-			gauges:      map[string]float64{"Alloc": 17.03},
-			counters:    map[string]int64{"PollCount": 42},
-			pathToThrow: "/update/counter/PollCount/42",
-			thrownErr:   http.StatusBadRequest,
-			mode:        sequential,
-			wantMode:    sequential,
-			wantCalls:   2,
-		},
-		{
-			name:      "sends all metrics using batch",
-			gauges:    map[string]float64{"Alloc": 17.03},
-			counters:  map[string]int64{"PollCount": 42},
-			mode:      batch,
-			wantMode:  batch,
-			wantCalls: 1,
-		},
-		{
-			name:        "switches mode to sequential on 404 error",
-			gauges:      map[string]float64{"Alloc": 17.03},
-			counters:    map[string]int64{"PollCount": 42},
-			pathToThrow: "/updates",
-			thrownErr:   http.StatusNotFound,
-			mode:        batch,
-			wantMode:    sequential,
-			wantCalls:   3,
-		},
-		{
-			name:        "doesn't switch mode on 500 error",
-			gauges:      map[string]float64{"Alloc": 17.03},
-			counters:    map[string]int64{"PollCount": 42},
-			pathToThrow: "/updates",
-			thrownErr:   http.StatusInternalServerError,
-			mode:        batch,
-			wantMode:    batch,
-			wantCalls:   4,
+			name:              "sends all metrics using batch",
+			gauges:            map[string]float64{"Alloc": 17.03},
+			counters:          map[string]int64{"PollCount": 42},
+			mode:              batch,
+			wantChannelLength: 1,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var calls int
-
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls++
-				if r.URL.Path == tt.pathToThrow {
-					w.WriteHeader(tt.thrownErr)
-					return
-				}
-				w.WriteHeader(http.StatusOK)
-			}))
-			defer ts.Close()
-
-			host, found := strings.CutPrefix(ts.URL, "http://")
-			require.True(t, found)
-
-			agent := NewAgent(0, 0, host)
+			agent := NewAgent(0, 0, "", "", 2)
 			agent.setupClient(testClientConfig)
 
+			ch := make(chan job, 10)
 			agent.mode = tt.mode
-			agent.sendMetrics(tt.counters, tt.gauges)
+			agent.enqueueMetrics(ch, tt.counters, tt.gauges)
 
-			assert.Equal(t, tt.wantMode, agent.mode)
-			assert.Equal(t, tt.wantCalls, calls)
+			assert.Equal(t, tt.wantChannelLength, len(ch))
 		})
 	}
 }
@@ -139,7 +92,7 @@ func TestAgent_sendRequest(t *testing.T) {
 			host, found := strings.CutPrefix(ts.URL, "http://")
 			require.True(t, found)
 
-			agent := NewAgent(0, 0, host)
+			agent := NewAgent(0, 0, "", host, 2)
 			agent.setupClient(testClientConfig)
 			err := agent.sendRequest("/", []byte{})
 
@@ -172,7 +125,7 @@ func TestAgent_sendRequest(t *testing.T) {
 		host, found := strings.CutPrefix(ts.URL, "http://")
 		require.True(t, found)
 
-		agent := NewAgent(0, 0, host)
+		agent := NewAgent(0, 0, "", host, 2)
 		agent.setupClient(testClientConfig)
 
 		err := agent.sendRequest("/", []byte{})
@@ -183,4 +136,93 @@ func TestAgent_sendRequest(t *testing.T) {
 		assert.Len(t, keys, 2)
 		assert.NotEqual(t, keys[0], keys[1])
 	})
+}
+
+func TestAgent_worker(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		wantMode   requestMode
+		wantCalls  int
+	}{
+		{name: "sends request", statusCode: 200, wantMode: batch, wantCalls: 1},
+		{name: "switches mode on 404 error", statusCode: 404, wantMode: sequential, wantCalls: 3},
+		{name: "doesn't switch mode on 500 error", statusCode: 500, wantMode: batch, wantCalls: 4},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				w.WriteHeader(tt.statusCode)
+			}))
+			defer ts.Close()
+
+			host, found := strings.CutPrefix(ts.URL, "http://")
+			require.True(t, found)
+
+			agent := NewAgent(0, 0, "", host, 2)
+			agent.setupClient(testClientConfig)
+
+			ch := make(chan job, 10)
+			metrics := []models.Metrics{
+				{ID: "Alloc", MType: "gauge", Value: new(17.03)},
+				{ID: "TotalMemory", MType: "gauge", Value: new(14567382.37)},
+			}
+			agent.enqueueBatch(ch, metrics)
+			close(ch)
+
+			agent.worker(ch)
+
+			assert.Equal(t, tt.wantMode, agent.mode)
+			assert.Equal(t, tt.wantCalls, calls)
+		})
+	}
+}
+
+func TestAgent_startWorkers(t *testing.T) {
+	var maxRequests atomic.Int32
+	var currentRequests atomic.Int32
+	var totalRequests atomic.Int32
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		totalRequests.Add(1)
+		c := currentRequests.Add(1)
+		m := maxRequests.Load()
+
+		if m < c {
+			maxRequests.CompareAndSwap(m, c)
+		}
+
+		time.Sleep(20 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+
+		currentRequests.Add(-1)
+	}))
+	defer ts.Close()
+
+	host, found := strings.CutPrefix(ts.URL, "http://")
+	require.True(t, found)
+
+	agent := NewAgent(0, 0, "", host, 3)
+	agent.setupClient(testClientConfig)
+
+	ch := make(chan job, 1024)
+
+	var wg sync.WaitGroup
+
+	agent.startWorkers(&wg, ch)
+
+	for range agent.rateLimit * 10 {
+		ch <- job{
+			path: "/update",
+			body: []byte("payload"),
+		}
+	}
+	close(ch)
+
+	wg.Wait()
+
+	assert.Equal(t, maxRequests.Load(), int32(agent.rateLimit))
+	assert.Equal(t, int32(agent.rateLimit*10), totalRequests.Load())
 }
