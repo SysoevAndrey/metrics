@@ -70,28 +70,31 @@ func newRouter(ctx context.Context, store store, hook func(context.Context) erro
 
 		r.Get("/", indexHandler.GetAll)
 		r.Get("/ping", pingHandler.Ping)
-
-		r.Route("/value", func(r chi.Router) {
-			r.Get("/{type}/{name}", valueHandler.ByPath)
-			r.Post("/", valueHandler.ByBody)
-		})
+		r.Get("/value/{type}/{name}", valueHandler.ByPath)
 	})
 
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.WithCheckingHash(config.Key))
 		r.Use(middleware.WithCompression)
 
-		if hook != nil {
-			r.Use(middleware.WithPostHook(hook))
-		}
+		r.Route("/value", func(r chi.Router) {
+			r.Post("/", valueHandler.ByBody)
+		})
 
 		r.Route("/update", func(r chi.Router) {
+			if hook != nil {
+				r.Use(middleware.WithPostHook(hook))
+			}
+
 			r.Post("/{type}/{name}/{value}", updateHandler.ByPath)
 			r.Post("/", updateHandler.ByBody)
 		})
 
 		r.Route("/updates", func(r chi.Router) {
 			r.Use(middleware.WithIdempotency(ctx))
+			if hook != nil {
+				r.Use(middleware.WithPostHook(hook))
+			}
 
 			r.Post("/", updateHandler.Batch)
 		})
