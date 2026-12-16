@@ -8,7 +8,7 @@ import (
 	handlers "github.com/SysoevAndrey/metrics/internal/handler"
 	"github.com/SysoevAndrey/metrics/internal/logger"
 	repositories "github.com/SysoevAndrey/metrics/internal/repository"
-	services "github.com/SysoevAndrey/metrics/internal/service"
+	"github.com/SysoevAndrey/metrics/internal/service/backup"
 	"go.uber.org/zap"
 )
 
@@ -30,11 +30,11 @@ func setupBackup(ctx context.Context, storage handlers.MetricStorage) (hook, err
 		return nil, err
 	}
 
-	bc := services.BackupConfig{
+	bc := backup.BackupConfig{
 		Restore:       config.Restore,
 		StoreInterval: time.Duration(config.StoreInterval) * time.Second,
 	}
-	b := services.NewBackup(storage, fs, bc)
+	b := backup.NewBackup(storage, fs, bc)
 	if err := b.SeedRuntimeStorageIfNeeded(ctx); err != nil {
 		logger.Log.Error("failed to seed runtime storage", zap.Error(err))
 	}

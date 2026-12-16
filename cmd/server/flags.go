@@ -13,6 +13,7 @@ var config struct {
 	FileStoragePath string `env:"FILE_STORAGE_PATH"`
 	Restore         bool   `env:"RESTORE"`
 	DatabaseDSN     string `env:"DATABASE_DSN"`
+	Key             string `env:"KEY"`
 }
 
 func parseFlags() error {
@@ -22,6 +23,7 @@ func parseFlags() error {
 	flag.StringVar(&config.FileStoragePath, "f", "", "path to metrics storage file")
 	flag.BoolVar(&config.Restore, "r", false, "restore data on startup")
 	flag.StringVar(&config.DatabaseDSN, "d", "", "database data source name")
+	flag.StringVar(&config.Key, "k", "", "secret key")
 	flag.Parse()
 
 	err := env.Parse(&config)

@@ -1,10 +1,14 @@
 package agent
 
 import (
+	"fmt"
 	"maps"
 	"math/rand/v2"
 	"runtime"
 	"sync"
+
+	"github.com/shirou/gopsutil/v4/cpu"
+	"github.com/shirou/gopsutil/v4/mem"
 )
 
 type collector struct {
@@ -20,7 +24,7 @@ func newCollector() *collector {
 	}
 }
 
-func (c *collector) Collect() {
+func (c *collector) CollectRuntime() {
 	var memStats runtime.MemStats
 	runtime.ReadMemStats(&memStats)
 
@@ -57,6 +61,31 @@ func (c *collector) Collect() {
 
 	c.gauges["RandomValue"] = rand.Float64()
 	c.counters["PollCount"]++
+}
+
+func (c *collector) CollectSystem() error {
+	memory, err := mem.VirtualMemory()
+	if err != nil {
+		return err
+	}
+
+	cpus, err := cpu.Percent(0, true)
+	if err != nil {
+		return err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.gauges["TotalMemory"] = float64(memory.Total)
+	c.gauges["FreeMemory"] = float64(memory.Free)
+
+	for i, u := range cpus {
+		key := fmt.Sprintf("CPUutilization%d", i+1)
+		c.gauges[key] = u
+	}
+
+	return nil
 }
 
 func (c *collector) GetSnapshot() (map[string]int64, map[string]float64) {
